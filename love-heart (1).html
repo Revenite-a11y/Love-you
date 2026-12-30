@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Love Heart</title>
+
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    color: #ffd9de;
+    font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+    /* Deep red, dark background */
+    background: radial-gradient(circle at 50% 42%, #4a0712 0%, #22030a 45%, #0a0104 100%);
+  }
+
+  body { background: #0a0104 radial-gradient(circle at 50% 42%, #4a0712 0%, #22030a 45%, #0a0104 100%); }
+
+  /* Dragging on the heart tilts it instead of scrolling the page */
+  canvas { display: block; touch-action: none; }
+  button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+  /* Bottom panel with the translations */
+  #panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    /* env(...) keeps content clear of the iPhone home bar */
+    padding: 12px 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    text-align: center;
+    background: linear-gradient(transparent, rgba(8, 0, 3, 0.85) 35%);
+  }
+
+  #featured {
+    min-height: 2.2em;
+    font-size: clamp(20px, 3.5vw, 32px);
+    text-shadow: 0 0 14px #ff2d55;
+    transition: opacity 0.35s;
+  }
+
+  #featured small {
+    font-size: 0.5em;
+    opacity: 0.7;
+    margin: 0 10px;
+  }
+
+  #list {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    max-width: 1100px;
+    margin: 6px auto 0;
+  }
+
+  .chip {
+    padding: 3px 10px;
+    border: 1px solid rgba(255, 110, 135, 0.35);
+    border-radius: 99px;
+    font-size: clamp(10px, 1.3vw, 13px);
+    /* Hidden until this language reaches the heart */
+    opacity: 0;
+    pointer-events: none;   /* hidden labels can't be clicked */
+    color: inherit;
+    font-family: inherit;
+    background: transparent;
+    cursor: pointer;
+    transform: translateY(8px);
+    transition: opacity 0.5s, transform 0.5s;
+  }
+
+  .chip.visible { opacity: 0.9; transform: none; pointer-events: auto; }
+  .chip:hover, .chip.active { background: rgba(255, 45, 85, 0.4); }
+
+  #buttons {
+    position: fixed;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    display: flex;
+    gap: 8px;
+  }
+
+  #buttons button {
+    padding: 7px 16px;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    background: rgba(255, 45, 85, 0.12);
+    border: 1px solid rgba(255, 110, 135, 0.45);
+    border-radius: 99px;
+    cursor: pointer;
+  }
+
+  #buttons button:hover { background: rgba(255, 45, 85, 0.3); }
+
+  /* Phones: one swipeable row of labels, so the heart gets more room */
+  @media (max-width: 600px), (max-height: 500px) {
+    #list {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .chip { flex: none; padding: 10px 14px; font-size: 14px; }
+    #featured { font-size: 22px; }
+  }
+</style>
+
+<!-- Import map: lets us write "import ... from 'three'" without a build step -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+</head>
+
+<body>
+  <div id="buttons">
+    <button id="heart">♥ Heart</button>
+    <button id="replay">↻ Replay</button>
+  </div>
+
+  <div id="panel">
+    <div id="featured" aria-live="off"></div>
+    <div id="list"></div>
+  </div>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ============================================================
+// 1. SETTINGS (play with these!)
+// ============================================================
+const PARTICLE_COUNT = 2200;  // number of floating phrases
+const FLOAT_TIME     = 3.0;   // seconds of random floating at the start
+const STAGGER        = 0.45;  // delay between one language and the next
+const TRAVEL_TIME    = 3.0;   // seconds a phrase needs to reach the heart
+const TUBE_RADIUS    = 2.3;   // thickness of the heart outline
+
+// [language name, phrase, is it written right-to-left?]
+const LANGUAGES = [
+  ['English',    'I love you'],
+  ['Indonesian', 'Aku cinta kamu'],
+  ['French',     "Je t'aime"],
+  ['Spanish',    'Te amo'],
+  ['Italian',    'Ti amo'],
+  ['German',     'Ich liebe dich'],
+  ['Russian',    'Я тебя люблю'],
+  ['Arabic',     'أحبك', true],
+  ['Chinese',    '我爱你'],
+  ['Japanese',   '愛してる'],
+  ['Korean',     '사랑해'],
+  ['Swahili',    'Nakupenda'],
+  ['Hindi',      'मैं तुमसे प्यार करता हूँ'],
+  ['Thai',       'ฉันรักคุณ'],
+  ['Greek',      "Σ'αγαπώ"],
+  ['Hebrew',     'אני אוהב אותך', true],
+  ['Portuguese', 'Eu te amo'],
+  ['Dutch',      'Ik hou van jou'],
+  ['Turkish',    'Seni seviyorum'],
+  ['Vietnamese', 'Anh yêu em'],
+  ['Javanese',   'Aku tresna kowe'],
+  ['Sundanese',  'Abdi bogoh ka anjeun'],
+];
+
+// ============================================================
+// 2. SCENE, CAMERA, RENDERER
+// ============================================================
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+
+// ============================================================
+// 3. TEXT ATLAS
+// Drawing text is slow, so we draw each phrase only ONCE onto a
+// big hidden canvas. Every particle then shows one "cell" of it.
+// ============================================================
+const ATLAS = 2048, CELL_W = 512, CELL_H = 128;
+const COLUMNS = ATLAS / CELL_W;
+
+function makeAtlas() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ATLAS;
+  const ctx = canvas.getContext('2d');
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';       // white, tinted later by the shader
+  ctx.shadowColor = '#fff';     // the shadow creates a soft glow
+
+  LANGUAGES.forEach(([, phrase, rtl], i) => {
+    const x = (i % COLUMNS) * CELL_W + CELL_W / 2;
+    const y = Math.floor(i / COLUMNS) * CELL_H + CELL_H / 2;
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+
+    // Shrink the font until the phrase fits inside its cell
+    let size = 68;
+    do {
+      ctx.font = `600 ${size--}px system-ui, "Noto Sans", sans-serif`;
+    } while (ctx.measureText(phrase).width > CELL_W - 48);
+
+    ctx.shadowBlur = 16;        // glow pass
+    ctx.fillText(phrase, x, y);
+    ctx.shadowBlur = 0;         // sharp pass on top
+    ctx.fillText(phrase, x, y);
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return texture;
+}
+
+// ============================================================
+// 4. HEART SHAPE
+// The classic heart curve, turned into a hollow 3D "tube".
+// ============================================================
+function heartCurve(t) {
+  return {
+    x: 16 * Math.sin(t) ** 3,
+    y: 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t),
+  };
+}
+
+// The curve's points bunch up in some places. This lookup table
+// lets us pick points that are evenly spread along the outline.
+const table = [{ t: 0, length: 0 }];
+for (let i = 1; i <= 1000; i++) {
+  const t = (i / 1000) * Math.PI * 2;
+  const a = heartCurve(table[i - 1].t), b = heartCurve(t);
+  table.push({ t, length: table[i - 1].length + Math.hypot(b.x - a.x, b.y - a.y) });
+}
+const TOTAL_LENGTH = table[1000].length;
+
+function heartPoint() {
+  const wanted = Math.random() * TOTAL_LENGTH;
+  const { t } = table.find(entry => entry.length >= wanted);
+  const p = heartCurve(t);
+
+  // Move away from the line in a small circle, giving it volume.
+  // The middle of the heart stays empty.
+  const angle = Math.random() * Math.PI * 2;
+  const radius = TUBE_RADIUS * (0.4 + 0.6 * Math.sqrt(Math.random()));
+  const next = heartCurve(t + 0.01), prev = heartCurve(t - 0.01);
+  const len = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
+  const nx = -(next.y - prev.y) / len;   // direction pointing
+  const ny =  (next.x - prev.x) / len;   // sideways from the curve
+
+  return [
+    p.x + nx * Math.cos(angle) * radius,
+    p.y + ny * Math.cos(angle) * radius + 2.5,  // +2.5 centres the heart
+    Math.sin(angle) * radius * 1.8,             // depth
+  ];
+}
+
+// ============================================================
+// 5. PARTICLES
+// One flat rectangle, copied thousands of times by the graphics
+// card ("instancing"). Each copy gets its own data below.
+// ============================================================
+const plane = new THREE.PlaneGeometry(4, 1);   // same 4:1 ratio as a cell
+const geometry = new THREE.InstancedBufferGeometry();
+geometry.index = plane.index;
+geometry.setAttribute('position', plane.getAttribute('position'));
+geometry.setAttribute('uv', plane.getAttribute('uv'));
+geometry.instanceCount = PARTICLE_COUNT;
+
+const start  = new Float32Array(PARTICLE_COUNT * 3); // random position
+const target = new Float32Array(PARTICLE_COUNT * 3); // place in the heart
+const cell   = new Float32Array(PARTICLE_COUNT * 2); // which phrase
+const color  = new Float32Array(PARTICLE_COUNT * 3);
+const info   = new Float32Array(PARTICLE_COUNT * 3); // size, delay, random
+
+const PALETTE = [
+  [1.00, 0.16, 0.30],
+  [1.00, 0.30, 0.45],
+  [1.00, 0.48, 0.60],
+  [0.90, 0.08, 0.20],
+  [1.00, 0.75, 0.72],
+];
+
+for (let i = 0; i < PARTICLE_COUNT; i++) {
+  const lang = i % LANGUAGES.length;
+
+  start.set([
+    (Math.random() - 0.5) * 80,
+    (Math.random() - 0.5) * 55,
+    (Math.random() - 0.5) * 50,
+  ], i * 3);
+
+  target.set(heartPoint(), i * 3);
+
+  cell.set([
+    (lang % COLUMNS) * CELL_W / ATLAS,
+    1 - (Math.floor(lang / COLUMNS) + 1) * CELL_H / ATLAS,
+  ], i * 2);
+
+  color.set(PALETTE[Math.floor(Math.random() * PALETTE.length)], i * 3);
+
+  // A few phrases are bigger, so some words are easy to read
+  const size = Math.random() < 0.04 ? 1.15 : 0.5 + Math.random() * 0.3;
+  const delay = FLOAT_TIME + lang * STAGGER + Math.random() * 0.8;
+  info.set([size, delay, Math.random()], i * 3);
+}
+
+const addData = (name, array, itemSize) =>
+  geometry.setAttribute(name, new THREE.InstancedBufferAttribute(array, itemSize));
+
+const next = target.slice();                  // shape we are morphing into
+const heartShape = target.slice();            // remembered for going back
+
+addData('aStart', start, 3);
+addData('aNext', next, 3);
+addData('aTarget', target, 3);
+addData('aCell', cell, 2);
+addData('aColor', color, 3);
+addData('aInfo', info, 3);
+
+// ============================================================
+// 6. SHADERS (small programs that run on the graphics card)
+// ============================================================
+const uniforms = {
+  uTime:    { value: 0 },
+  uBeat:    { value: 1 },
+  uCamDist: { value: 60 },
+  uTravel:  { value: TRAVEL_TIME },
+  uAtlas:   { value: null },
+  uMorph:   { value: 1 },    // 0 = old shape, 1 = new shape
+  uSize:    { value: 1 },    // particles shrink to draw letters
+  uHurry:   { value: 0 },    // 1 = skip the rest of the intro
+};
+
+const material = new THREE.ShaderMaterial({
+  uniforms,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,   // overlapping text glows brighter
+
+  // Vertex shader: WHERE each particle is
+  vertexShader: /* glsl */`
+    attribute vec3 aStart, aTarget, aNext, aColor, aInfo;
+    attribute vec2 aCell;
+    uniform float uTime, uBeat, uCamDist, uTravel, uMorph, uSize, uHurry;
+    varying vec2 vUv;
+    varying vec3 vColor;
+    varying float vAlpha;
+
+    void main() {
+      float size = aInfo.x, delay = aInfo.y, seed = aInfo.z;
+
+      // 0 = still floating, 1 = arrived in the heart
+      float m = max(uHurry, smoothstep(0.0, 1.0, (uTime - delay) / uTravel));
+
+      // Random drifting
+      float s = seed * 6.2831;
+      vec3 floating = aStart + 3.0 * vec3(
+        sin(uTime * 0.5 + s),
+        cos(uTime * 0.4 + s * 2.0),
+        sin(uTime * 0.3 + s * 3.0));
+
+      // Pulsing heart, with a tiny shimmer
+      float k = smoothstep(0.0, 1.0, uMorph);
+      vec3 heart = mix(aTarget, aNext, k) * uBeat;
+      heart.z += sin(k * 3.14159) * (seed - 0.5) * 14.0;  // burst while morphing
+      heart.xy += 0.15 * vec2(sin(uTime * 2.0 + s), cos(uTime * 1.7 + s));
+
+      vec3 p = mix(floating, heart, m);
+
+      // Swirl: rotate around the vertical axis while travelling
+      float swirl = sin(m * 3.14159) * (1.5 + seed);
+      p.xz = mat2(cos(swirl), sin(swirl), -sin(swirl), cos(swirl)) * p.xz;
+
+      vec4 view = modelViewMatrix * vec4(p, 1.0);
+
+      // Depth: near = bright, far = dim
+      float depth = clamp(0.5 + (uCamDist + view.z) / 14.0, 0.0, 1.0);
+
+      // Offset the corners after the camera transform, so
+      // the text always faces the viewer
+      view.xy += position.xy * size * uSize * (0.85 + 0.3 * depth);
+      gl_Position = projectionMatrix * view;
+
+      vUv = aCell + uv * vec2(0.25, 0.0625);   // one atlas cell
+      vColor = aColor * (0.45 + 0.75 * depth);
+      vAlpha = mix(0.35, 0.25 + 0.4 * depth, m) * (2.0 - uSize);  // brighter for words
+    }
+  `,
+
+  // Fragment shader: WHAT COLOUR each pixel is
+  fragmentShader: /* glsl */`
+    uniform sampler2D uAtlas;
+    varying vec2 vUv;
+    varying vec3 vColor;
+    varying float vAlpha;
+
+    void main() {
+      float a = texture2D(uAtlas, vUv).a * vAlpha;
+      if (a < 0.01) discard;
+      gl_FragColor = vec4(vColor, a);
+    }
+  `,
+});
+
+const particles = new THREE.Mesh(geometry, material);
+particles.frustumCulled = false;   // positions are moved by the shader
+scene.add(particles);
+
+// ============================================================
+// 7. TRANSLATIONS AT THE BOTTOM
+// ============================================================
+const list = document.getElementById('list');
+const featured = document.getElementById('featured');
+
+const chips = LANGUAGES.map(([name, phrase]) => {
+  const chip = document.createElement('button');
+  chip.className = 'chip';
+  chip.title = name;
+  chip.innerHTML = `<bdi>${phrase}</bdi> · ${name}`;  // <bdi> keeps RTL text tidy
+  list.appendChild(chip);
+  return chip;
+});
+
+let shown = -1;   // index of the language in the big line
+
+function updateText(time) {
+  // A language "appears" when its phrases are mostly in the heart
+  const firstArrival = FLOAT_TIME + TRAVEL_TIME * 0.7;
+  const arrived = Math.floor((time - firstArrival) / STAGGER) + 1;
+  chips.forEach((chip, i) => chip.classList.toggle('visible', i < arrived));
+
+  // Big line: follow the newest arrival, then cycle slowly
+  let index = -1;
+  const allDone = firstArrival + LANGUAGES.length * STAGGER;
+  if (time >= allDone) {
+    index = Math.floor((time - allDone) / 2) % LANGUAGES.length;
+  } else if (arrived > 0) {
+    index = Math.min(arrived - 1, LANGUAGES.length - 1);
+  }
+
+  if (selected >= 0) index = selected;   // a clicked word stays on screen
+
+  if (index !== shown) {
+    shown = index;
+    if (index < 0) {
+      featured.textContent = '';
+    } else {
+      const [name, phrase] = LANGUAGES[index];
+      featured.innerHTML = `<bdi>${phrase}</bdi><small>${name}</small>`;
+    }
+  }
+}
+
+// ============================================================
+// 8. CLICK A WORD -> THE PARTICLES SPELL IT
+// ============================================================
+let selected = -1;      // chosen language, -1 means "show the heart"
+let morph = 1;          // progress of the current shape change
+let wantedSize = 1;
+
+// Draw the phrase on a hidden canvas, then use the painted
+// pixels as positions for the particles.
+function wordShape(phrase, rtl) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const FONT = 'bold 140px system-ui, "Noto Sans", sans-serif';
+  const LINE = 190;
+  ctx.font = FONT;
+
+  // Try 1, 2, 3... lines and keep the one that can be drawn biggest
+  const words = phrase.split(' ');
+  let best;
+  for (let count = 1; count <= words.length; count++) {
+    const per = Math.ceil(words.length / count);
+    const lines = [];
+    for (let i = 0; i < words.length; i += per) {
+      lines.push(words.slice(i, i + per).join(' '));
+    }
+    const width = Math.max(...lines.map(l => ctx.measureText(l).width)) + 60;
+    const height = lines.length * LINE;
+    const scale = Math.min(36 / width, 24 / height);  // world units per pixel
+    if (!best || scale > best.scale) best = { lines, width, height, scale };
+  }
+
+  canvas.width = Math.ceil(best.width);
+  canvas.height = best.height;
+  ctx.font = FONT;                 // resizing a canvas resets its settings
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = rtl ? 'rtl' : 'ltr';
+  ctx.fillStyle = '#fff';
+  best.lines.forEach((l, i) => ctx.fillText(l, canvas.width / 2, (i + 0.5) * LINE));
+
+  const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const pixels = [];
+  for (let y = 0; y < canvas.height; y += 3) {
+    for (let x = 0; x < canvas.width; x += 3) {
+      if (data[(y * canvas.width + x) * 4 + 3] > 128) pixels.push([x, y]);
+    }
+  }
+
+  // Shuffle, then give every particle one pixel (spread evenly)
+  for (let i = pixels.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pixels[i], pixels[j]] = [pixels[j], pixels[i]];
+  }
+  const points = new Float32Array(PARTICLE_COUNT * 3);
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    const [x, y] = pixels[i % pixels.length];
+    points.set([
+      (x - canvas.width / 2) * best.scale,
+      (canvas.height / 2 - y) * best.scale,
+      (Math.random() - 0.5) * 1.2,
+    ], i * 3);
+  }
+  return points;
+}
+
+function showShape(index) {
+  // Start from wherever the particles are right now
+  const k = THREE.MathUtils.smoothstep(morph, 0, 1);
+  for (let i = 0; i < target.length; i++) {
+    target[i] += (next[i] - target[i]) * k;
+  }
+
+  selected = index;
+  if (index < 0) {
+    next.set(heartShape);
+    wantedSize = 1;
+  } else {
+    const [, phrase, rtl] = LANGUAGES[index];
+    next.set(wordShape(phrase, rtl));
+    wantedSize = 0.42;
+  }
+  morph = 0;
+  geometry.attributes.aTarget.needsUpdate = true;
+  geometry.attributes.aNext.needsUpdate = true;
+  chips.forEach((chip, i) => chip.classList.toggle('active', i === index));
+}
+
+chips.forEach((chip, i) => chip.addEventListener('click', () => showShape(i)));
+document.getElementById('heart').addEventListener('click', () => showShape(-1));
+
+// Which floating phrase is under the mouse or finger?
+const point = new THREE.Vector3();
+function particleAt(mouseX, mouseY) {
+  const k = THREE.MathUtils.smoothstep(morph, 0, 1);
+  let found = -1, closest = 24;   // how near a click must be, in pixels
+  for (let i = 0; i < PARTICLE_COUNT; i++) {
+    point.fromArray(target, i * 3)
+      .lerp(new THREE.Vector3().fromArray(next, i * 3), k)
+      .multiplyScalar(uniforms.uBeat.value)
+      .applyMatrix4(particles.matrixWorld)
+      .project(camera);
+    const dx = (point.x + 1) / 2 * window.innerWidth - mouseX;
+    const dy = (1 - point.y) / 2 * window.innerHeight - mouseY;
+    const distance = Math.hypot(dx, dy);
+    if (distance < closest) { closest = distance; found = i; }
+  }
+  return found;
+}
+
+// Floating phrases can be clicked once the heart has started forming
+const canClick = () => uniforms.uTime.value > FLOAT_TIME + TRAVEL_TIME;
+
+renderer.domElement.addEventListener('click', e => {
+  if (!canClick()) return;
+  const i = particleAt(e.clientX, e.clientY);
+  // A word shows that word; empty space brings the heart back
+  showShape(i < 0 ? -1 : i % LANGUAGES.length);
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  const over = canClick() && particleAt(e.clientX, e.clientY) >= 0;
+  renderer.domElement.style.cursor = over ? 'pointer' : 'default';
+});
+
+// ============================================================
+// 9. FIT TO SCREEN
+// ============================================================
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const panel = document.getElementById('panel').offsetHeight;
+  const free = Math.max(h - panel, h * 0.4);   // space above the text
+
+  camera.aspect = w / h;
+  // Shift the picture up so the heart sits above the bottom panel
+  camera.setViewOffset(w, h, 0, (h - free) / 2, w, h);
+
+  const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const forHeight = 20.5 / (tan * (free / h));
+  const forWidth = 21 / (tan * camera.aspect);
+  camera.position.z = uniforms.uCamDist.value = Math.max(forHeight, forWidth);
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', resize);
+
+// Move the mouse (or finger) to look around a little
+const pointer = { x: 0, y: 0 };
+window.addEventListener('pointermove', e => {
+  pointer.x = e.clientX / window.innerWidth - 0.5;
+  pointer.y = e.clientY / window.innerHeight - 0.5;
+});
+
+// A "heartbeat": two quick thumps, then a rest
+function heartbeat(time) {
+  const t = time % 1.4;
+  const thump = (at, strength) => strength * Math.exp(-(((t - at) / 0.09) ** 2));
+  return 1 + thump(0.2, 0.06) + thump(0.48, 0.035);
+}
+
+// ============================================================
+// 10. ANIMATION LOOP
+// ============================================================
+await document.fonts.ready;
+uniforms.uAtlas.value = makeAtlas();
+resize();
+
+let startTime = performance.now();
+document.getElementById('replay').addEventListener('click', () => {
+  startTime = performance.now();
+  showShape(-1);
+  morph = 1;
+  uniforms.uHurry.value = 0;
+  uniforms.uSize.value = 1;
+});
+
+let last = performance.now();
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  const dt = Math.min((now - last) / 1000, 0.1);   // seconds since last frame
+  last = now;
+  morph = Math.min(morph + dt / 1.6, 1);           // a shape change takes 1.6 s
+  uniforms.uMorph.value = morph;
+  uniforms.uSize.value += (wantedSize - uniforms.uSize.value) * Math.min(dt * 4, 1);
+  if (selected >= 0) {
+    uniforms.uHurry.value = Math.min(uniforms.uHurry.value + dt, 1);
+  }
+
+  const time = (performance.now() - startTime) / 1000;
+  const formed = THREE.MathUtils.smoothstep(time, FLOAT_TIME, FLOAT_TIME + 8);
+
+  uniforms.uTime.value = time;
+  // Words stay calmer than the heart, so they are easy to read
+  const calm = selected < 0 ? 1 : 0.2;
+  uniforms.uBeat.value = THREE.MathUtils.lerp(1, heartbeat(time), formed * calm);
+
+  // Gentle left-right sway (a full spin would hide the heart shape)
+  particles.rotation.y = (Math.sin(time * 0.4) * 0.4 * formed + pointer.x * 0.6) * calm;
+  particles.rotation.x = pointer.y * 0.25 * calm;
+
+  updateText(time);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
